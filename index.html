@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>矩張量反演｜Moment Tensor Inversion</title>
+<style>
+:root{--bg:#100b1e;--panel:#1d1533;--panel2:#170f2b;--ink:#f0eaff;--mut:#b3a6d9;--acc:#c792ff;--acc2:#ffd166;--bad:#ff6b81;--good:#51e6a8;--line:#372a5e}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:radial-gradient(1000px 500px at 15% -10%,#32205e,var(--bg));color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(24px,4.5vw,38px)}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);max-width:80ch}.wrap{max-width:1180px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.grid{display:grid;grid-template-columns:1fr 1.4fr;gap:14px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+h2{margin:0 0 10px;font-size:18px}h3{margin:14px 0 6px;font-size:15px;color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#120b26;border:1px solid var(--line);border-radius:12px}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 2px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;background:#120b26;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}button{background:#2a1e4f;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 13px;cursor:pointer;font-size:14px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#22093f;font-weight:700;border-color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut)}td:first-child,th:first-child{text-align:left}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}.kpi{background:#120b26;border:1px solid var(--line);border-radius:12px;padding:10px}.kpi .v{font-size:19px;font-weight:700;color:var(--acc2)}.kpi .k{font-size:12px;color:var(--mut)}
+.bar{display:flex;height:26px;border-radius:8px;overflow:hidden;border:1px solid var(--line);margin:8px 0;font-size:12px;font-weight:700}
+.bar div{display:flex;align-items:center;justify-content:center;min-width:0;overflow:hidden;white-space:nowrap}
+.note{font-size:13px;color:var(--mut)}code{background:#120b26;padding:1px 5px;border-radius:5px}.scroll{overflow-x:auto}
+footer{max-width:1180px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>矩張量反演<span class="en">MOMENT TENSOR INVERSION</span></h1>
+<p class="sub">用簡化格林函數（教學模型）合成三分量波形，再以線性最小二乘反演 6 個矩張量分量，分解為雙力偶（DC）、補償線性向量偶極（CLVD）與等向（ISO）成分，並繪製震源機制「沙灘球」（beachball）。</p>
+</header>
+<div class="wrap">
+<div class="grid">
+<section class="card">
+<h2>真實矩張量（範例震源）</h2>
+<p class="note">座標：x = 北、y = 東、z = 下。單位任意（相對矩）。</p>
+<div id="sliders"></div>
+<div class="btns">
+<button data-preset="strikeSlip">走向滑移 DC</button>
+<button data-preset="normal">正斷層 DC</button>
+<button data-preset="thrust">逆斷層 DC</button>
+<button data-preset="explosion">爆炸 ISO</button>
+<button data-preset="clvd">純 CLVD</button>
+<button data-preset="mixed">混合型</button>
+</div>
+<label>測站數（方位均勻分佈，示意）<b><span id="nstV">8</span></b></label>
+<input type="range" id="nst" min="3" max="16" step="1" value="8">
+<label>波形噪聲（相對振幅）<b><span id="noiseV">0.02</span></b></label>
+<input type="range" id="noise" min="0" max="0.3" step="0.01" value="0.02">
+<label>反演約束</label>
+<select id="constraint">
+<option value="full" selected>完整矩張量（6 分量）</option>
+<option value="deviatoric">偏量約束 trace = 0（5 分量）</option>
+</select>
+<div class="btns">
+<button id="regen">重新產生波形（含噪聲）</button>
+<button id="invertBtn" class="primary">▶ 反演矩張量</button>
+</div>
+<p class="note" id="status" role="status">就緒。</p>
+<div class="kpis">
+<div class="kpi"><div class="v" id="kVr">—</div><div class="k">波形擬合 VR (%)</div></div>
+<div class="kpi"><div class="v" id="kCond">—</div><div class="k">設計矩陣條件數 κ</div></div>
+<div class="kpi"><div class="v" id="kMw">—</div><div class="k">相對規模（log₁₀M₀）</div></div>
+</div>
+</section>
+<section class="card">
+<h2>沙灘球（下半球投影，P 波初動極性）</h2>
+<div class="grid" style="grid-template-columns:1fr 1fr">
+<div><h3>真實（範例）</h3><canvas id="bbTrue" width="360" height="360"></canvas></div>
+<div><h3>反演結果</h3><canvas id="bbInv" width="360" height="360"></canvas></div>
+</div>
+<p class="note">深色 = 壓縮（compression）象限、淺色 = 膨脹（dilatation）；圓周上標 N（北）。T / P / N 軸為特徵向量投影。沙灘球由 <code>γᵀMγ</code> 符號逐點計算，非貼圖。</p>
+<h3>DC / CLVD / ISO 分解（反演結果）</h3>
+<div class="bar" id="decompBar"></div>
+<p class="note" id="decompNote">—</p>
+</section>
+</div>
+
+<section class="card">
+<h2>波形：觀測（合成＋噪聲）vs 反演預測</h2>
+<canvas id="waves" width="1080" height="420" aria-label="波形擬合圖"></canvas>
+<p class="note">每列一個測站的北向分量（示意）；灰線 = 觀測、彩線 = 反演預測。簡化格林函數：均勻介質遠場輻射型態、振幅 ∝ 1/R、共同震源脈衝（Ricker 子波）、P/S 到時差固定比例——<b>非真實地球格林函數</b>，僅供教學。</p>
+</section>
+
+<section class="card">
+<h2>分量與特徵值</h2>
+<div class="scroll"><table id="compTable"><thead><tr><th>分量</th><th>真實</th><th>反演</th><th>誤差</th></tr></thead><tbody></tbody></table></div>
+<div class="scroll"><table id="eigTable"><thead><tr><th></th><th>λ₁ (T 軸)</th><th>λ₂ (N 軸)</th><th>λ₃ (P 軸)</th><th>trace</th></tr></thead><tbody></tbody></table></div>
+<p class="note" id="axisNote">—</p>
+</section>
+
+<section class="card">
+<h2>方法說明（教學模型）</h2>
+<p class="note">位移對矩張量是線性的：<code>d = A·m</code>，其中 m = (Mxx, Myy, Mzz, Mxy, Mxz, Myz)。遠場 P 振幅 ∝ <code>γᵀMγ</code>（γ 為震源→測站單位向量），S 振幅向量 ∝ <code>(I−γγᵀ)Mγ</code>；把輻射型態係數乘上震源脈衝與 1/R 衰減即得簡化格林函數的每一欄。反演解正規方程 <code>m = (AᵀA)⁻¹Aᵀd</code>；偏量約束以消去 Mzz = −Mxx−Myy 實現。特徵分解 M = QΛQᵀ 給出 T/N/P 軸；ISO 成分來自 trace/3，偏量特徵值的 ε = −λ₂′/max(|λ₁′|,|λ₃′|) 決定 DC 與 CLVD 比例（本頁教學定義，見分解說明）。真實反演需三維速度模型格林函數、儀器響應與頻帶選擇。</p>
+</section>
+</div>
+<footer>免責聲明：本網站為非營利教育用途之教學模型與示意範例；簡化格林函數與合成波形不等同真實地震矩張量反演，不得用於災害評估或安全決策。資料僅在本機瀏覽器計算，不上傳。</footer>
+
+<script>
+"use strict";
+/* ----- linear algebra ----- */
+function solveLinear(A,b){var n=b.length,M=A.map(function(r,i){return r.concat([b[i]]);});
+ for(var c=0;c<n;c++){var p=c;for(var r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;
+  if(Math.abs(M[p][c])<1e-14)throw new Error("singular matrix");
+  var t=M[c];M[c]=M[p];M[p]=t;
+  for(var r2=0;r2<n;r2++){if(r2===c)continue;var f=M[r2][c]/M[c][c];for(var k=c;k<=n;k++)M[r2][k]-=f*M[c][k];}}
+ return M.map(function(r,i){return r[n]/r[i];});}
+function jacobiEigen(Ain){var n=Ain.length,A=Ain.map(function(r){return r.slice();});
+ var V=A.map(function(_,i){return A.map(function(_,j){return i===j?1:0;});});
+ for(var sweep=0;sweep<100;sweep++){var off=0;
+  for(var p=0;p<n;p++)for(var q=p+1;q<n;q++)off+=A[p][q]*A[p][q];
+  if(off<1e-26)break;
+  for(var p2=0;p2<n;p2++)for(var q2=p2+1;q2<n;q2++){
+   if(Math.abs(A[p2][q2])<1e-15)continue;
+   var theta=0.5*Math.atan2(2*A[p2][q2],A[q2][q2]-A[p2][p2]);
+   var c=Math.cos(theta),s=Math.sin(theta);
+   for(var k=0;k<n;k++){var akp=A[k][p2],akq=A[k][q2];A[k][p2]=c*akp-s*akq;A[k][q2]=s*akp+c*akq;}
+   for(var k2=0;k2<n;k2++){var apk=A[p2][k2],aqk=A[q2][k2];A[p2][k2]=c*apk-s*aqk;A[q2][k2]=s*apk+c*aqk;}
+   for(var k3=0;k3<n;k3++){var vkp=V[k3][p2],vkq=V[k3][q2];V[k3][p2]=c*vkp-s*vkq;V[k3][q2]=s*vkp+c*vkq;}}}
+ var idx=A.map(function(_,i){return i;}).sort(function(a,b){return A[b][b]-A[a][a];});
+ return {values:idx.map(function(i){return A[i][i];}),
+         vectors:idx.map(function(i){return V.map(function(r){return r[i];});})};}
+function makeRng(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function gauss(rng){var u=0,v=0;while(u===0)u=rng();while(v===0)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+
+/* ----- moment tensor helpers ----- */
+/* m=[Mxx,Myy,Mzz,Mxy,Mxz,Myz], x=N,y=E,z=Down */
+var COMP=["Mxx","Myy","Mzz","Mxy","Mxz","Myz"];
+function mtMatrix(m){return [[m[0],m[3],m[4]],[m[3],m[1],m[5]],[m[4],m[5],m[2]]];}
+function quadForm(m,g){var M=mtMatrix(m),s=0;
+ for(var i=0;i<3;i++)for(var j=0;j<3;j++)s+=g[i]*M[i][j]*g[j];return s;}
+function matVec(m,g){var M=mtMatrix(m);return M.map(function(row){return row[0]*g[0]+row[1]*g[1]+row[2]*g[2];});}
+function scalarMoment(m){var s=m[0]*m[0]+m[1]*m[1]+m[2]*m[2]+2*(m[3]*m[3]+m[4]*m[4]+m[5]*m[5]);
+ return Math.sqrt(s/2);}
+/* DC/CLVD/ISO decomposition (teaching definition documented on page).
+   Pure DC -> 100% DC, pure CLVD -> 100% CLVD, pure ISO -> 100% ISO, sums to 100. */
+function decompose(m){
+ var eig=jacobiEigen(mtMatrix(m)),lam=eig.values;
+ var iso=(lam[0]+lam[1]+lam[2])/3;
+ var dev=lam.map(function(v){return v-iso;}); /* sorted desc, sum 0 */
+ var devMax=Math.max(Math.abs(dev[0]),Math.abs(dev[2]));
+ var eps=devMax<1e-12?0:-dev[1]/devMax;      /* in [-0.5, 0.5] */
+ var wIso=Math.abs(iso),wDev=devMax,total=wIso+wDev;
+ if(total<1e-12)return {dc:0,clvd:0,iso:0,epsilon:0,eigenvalues:lam,vectors:eig.vectors,isoValue:0,deviatoric:dev};
+ var isoPct=100*wIso/total,devPct=100-isoPct;
+ var clvdPct=devPct*2*Math.abs(eps),dcPct=devPct-clvdPct;
+ return {dc:dcPct,clvd:clvdPct,iso:isoPct,epsilon:eps,eigenvalues:lam,
+  vectors:eig.vectors,isoValue:iso,deviatoric:dev};}
+/* fault-plane style presets via M = M0 (u n^T + n u^T), u=slip, n=normal (x=N,y=E,z=D) */
+function dcFromSlipNormal(u,n){var M=[[0,0,0],[0,0,0],[0,0,0]];
+ for(var i=0;i<3;i++)for(var j=0;j<3;j++)M[i][j]=u[i]*n[j]+n[i]*u[j];
+ return [M[0][0],M[1][1],M[2][2],M[0][1],M[0][2],M[1][2]];}
+var PRESETS={
+ strikeSlip:function(){return dcFromSlipNormal([1,0,0],[0,1,0]);},           /* Mxy */
+ normal:function(){var s=Math.SQRT1_2;return dcFromSlipNormal([0,s,s],[0,-s,s]);}, /* dip-slip extensional */
+ thrust:function(){var s=Math.SQRT1_2;return dcFromSlipNormal([0,-s,s],[0,s,s]);},
+ explosion:function(){return [1,1,1,0,0,0];},
+ clvd:function(){return [2,-1,-1,0,0,0];},
+ mixed:function(){return [1.2,-0.4,-0.2,0.9,0.3,-0.5];}
+};
+
+/* ----- simplified Green's functions (teaching model) ----- */
+/* station: azimuth deg (from N, clockwise), takeoff: angle from +z(down) axis deg, dist (rel.) */
+function stationGamma(st){var az=st.az*Math.PI/180,tk=st.takeoff*Math.PI/180;
+ return [Math.sin(tk)*Math.cos(az),Math.sin(tk)*Math.sin(az),Math.cos(tk)];}
+function makeStations(n){var s=[];for(var i=0;i<n;i++)
+ s.push({az:i*360/n+15,takeoff:55+35*Math.sin(i*2.399963),dist:1+0.35*((i*37)%5)/4});return s;}
+function ricker(t,f){var a=Math.PI*f*t;return (1-2*a*a)*Math.exp(-a*a);}
+/* coefficient vector a (len 6) such that amplitude = a·m for one component.
+   P: gamma^T M gamma along gamma ; S: (I-gamma gamma^T) M gamma, scaled. */
+function radiationCoeffs(gamma,comp,phase){
+ var basis=[[1,0,0,0,0,0],[0,1,0,0,0,0],[0,0,1,0,0,0],[0,0,0,1,0,0],[0,0,0,0,1,0],[0,0,0,0,0,1]];
+ return basis.map(function(e){
+  if(phase==="P")return gamma[comp]*quadForm(e,gamma);
+  var Mg=matVec(e,gamma),dot=gamma[0]*Mg[0]+gamma[1]*Mg[1]+gamma[2]*Mg[2];
+  return 1.6*(Mg[comp]-gamma[comp]*dot);});}
+var NT=60,DT=0.08;
+function designMatrix(stations){
+ /* rows: [station][comp][time]; P pulse at tP, S pulse at tS=1.7*tP (simplified) */
+ var rows=[],meta=[];
+ stations.forEach(function(st,si){var g=stationGamma(st);
+  var tP=1.2*st.dist,tS=2.04*st.dist;
+  for(var comp=0;comp<3;comp++){
+   var cP=radiationCoeffs(g,comp,"P"),cS=radiationCoeffs(g,comp,"S");
+   for(var k=0;k<NT;k++){var t=k*DT;
+    var wP=ricker(t-tP,1.6)/st.dist,wS=ricker(t-tS,1.1)/st.dist;
+    rows.push(cP.map(function(v,j){return v*wP+cS[j]*wS;}));
+    meta.push({station:si,comp:comp,t:t});}}});
+ return {A:rows,meta:meta};}
+function forward(m,stations){var d=designMatrix(stations);
+ return {data:d.A.map(function(row){return row.reduce(function(a,v,j){return a+v*m[j];},0);}),meta:d.meta};}
+function invertMT(data,stations,constraint){
+ var d=designMatrix(stations),A=d.A;
+ /* deviatoric: substitute Mzz=-Mxx-Myy -> columns 0,1 absorb column 2 */
+ var cols=constraint==="deviatoric"?5:6;
+ var B=A.map(function(row){return constraint==="deviatoric"
+   ?[row[0]-row[2],row[1]-row[2],row[3],row[4],row[5]]:row.slice();});
+ var AtA=[],Atb=new Array(cols).fill(0);
+ for(var i=0;i<cols;i++){AtA.push(new Array(cols).fill(0));}
+ B.forEach(function(row,r){for(var i=0;i<cols;i++){Atb[i]+=row[i]*data[r];
+  for(var j=0;j<cols;j++)AtA[i][j]+=row[i]*row[j];}});
+ var sol=solveLinear(AtA,Atb);
+ var m=constraint==="deviatoric"?[sol[0],sol[1],-sol[0]-sol[1],sol[2],sol[3],sol[4]]:sol;
+ var pred=A.map(function(row){return row.reduce(function(a,v,j){return a+v*m[j];},0);});
+ var ssRes=0,ssDat=0;data.forEach(function(v,r){ssRes+=(v-pred[r])*(v-pred[r]);ssDat+=v*v;});
+ var eig=jacobiEigen(AtA),lmax=eig.values[0],lmin=eig.values[eig.values.length-1];
+ return {m:m,pred:pred,vr:ssDat>0?100*(1-ssRes/ssDat):0,
+  rms:Math.sqrt(ssRes/data.length),
+  condition:lmin>0?Math.sqrt(lmax/lmin):Infinity};}
+function synthesize(m,stations,noise,seed){
+ var f=forward(m,stations),rng=makeRng(seed==null?7:seed);
+ var peak=Math.max.apply(null,f.data.map(Math.abs))||1;
+ var data=f.data.map(function(v){return v+(noise?gauss(rng)*noise*peak:0);});
+ return {data:data,meta:f.meta,clean:f.data};}
+
+/* ----- UI ----- */
+var state={mTrue:PRESETS.mixed(),mInv:null,stations:makeStations(8),data:null,meta:null,seed:7,result:null};
+function $(id){return document.getElementById(id);}
+function fmt(v,d){return (v==null||!isFinite(v))?"—":v.toFixed(d==null?2:d);}
+var sliderEls=[];
+(function buildSliders(){var host=$("sliders");
+ COMP.forEach(function(name,i){
+  var lab=document.createElement("label");lab.innerHTML=name+"<b><span></span></b>";
+  var inp=document.createElement("input");inp.type="range";inp.min=-2;inp.max=2;inp.step=0.05;
+  inp.setAttribute("aria-label",name);
+  host.appendChild(lab);host.appendChild(inp);
+  sliderEls.push({inp:inp,val:lab.querySelector("span")});
+  inp.addEventListener("input",function(){state.mTrue[i]=parseFloat(inp.value);regen(false);});
+ });})();
+function syncSliders(){sliderEls.forEach(function(s,i){s.inp.value=state.mTrue[i];s.val.textContent=fmt(state.mTrue[i],2);});}
+function regen(newSeed){if(newSeed)state.seed=(state.seed*1103515245+12345)%2147483648;
+ state.stations=makeStations(parseInt($("nst").value,10));
+ var syn=synthesize(state.mTrue,state.stations,parseFloat($("noise").value),state.seed);
+ state.data=syn.data;state.meta=syn.meta;doInvert();}
+function doInvert(){try{
+  state.result=invertMT(state.data,state.stations,$("constraint").value);
+  state.mInv=state.result.m;
+  $("status").textContent="反演完成：VR = "+fmt(state.result.vr,1)+"%，殘差 RMS = "+fmt(state.result.rms,4)+"。";
+ }catch(e){state.mInv=null;$("status").textContent="反演失敗："+e.message+"（測站太少或幾何退化）";}
+ render();}
+function axisAzPlunge(v){var vv=v.slice();if(vv[2]<0)vv=vv.map(function(x){return -x;});
+ var az=(Math.atan2(vv[1],vv[0])*180/Math.PI+360)%360;
+ var pl=Math.asin(Math.max(-1,Math.min(1,vv[2])))*180/Math.PI;return {az:az,plunge:pl};}
+function render(){
+ syncSliders();$("nstV").textContent=$("nst").value;$("noiseV").textContent=$("noise").value;
+ var res=state.result;
+ $("kVr").textContent=res?fmt(res.vr,1):"—";
+ $("kCond").textContent=res?fmt(res.condition,1):"—";
+ $("kMw").textContent=fmt(Math.log10(Math.max(1e-9,scalarMoment(state.mInv||state.mTrue))),2);
+ $("compTable").querySelector("tbody").innerHTML=COMP.map(function(n,i){
+  return "<tr><td>"+n+"</td><td>"+fmt(state.mTrue[i],3)+"</td><td>"+
+   (state.mInv?fmt(state.mInv[i],3):"—")+"</td><td>"+
+   (state.mInv?fmt(state.mInv[i]-state.mTrue[i],3):"—")+"</td></tr>";}).join("");
+ var dT=decompose(state.mTrue),dI=state.mInv?decompose(state.mInv):null;
+ function eigRow(label,d){return "<tr><td>"+label+"</td><td>"+fmt(d.eigenvalues[0],3)+"</td><td>"+
+  fmt(d.eigenvalues[1],3)+"</td><td>"+fmt(d.eigenvalues[2],3)+"</td><td>"+
+  fmt(d.eigenvalues[0]+d.eigenvalues[1]+d.eigenvalues[2],3)+"</td></tr>";}
+ $("eigTable").querySelector("tbody").innerHTML=eigRow("真實",dT)+(dI?eigRow("反演",dI):"");
+ if(dI){
+  $("decompBar").innerHTML=
+   '<div style="background:#c792ff;color:#22093f;width:'+dI.dc+'%">DC '+fmt(dI.dc,0)+'%</div>'+
+   '<div style="background:#ffd166;color:#3a2700;width:'+dI.clvd+'%">CLVD '+fmt(dI.clvd,0)+'%</div>'+
+   '<div style="background:#51e6a8;color:#04301e;width:'+dI.iso+'%">ISO '+fmt(dI.iso,0)+'%</div>';
+  $("decompNote").textContent="真實分解：DC "+fmt(dT.dc,1)+"% / CLVD "+fmt(dT.clvd,1)+"% / ISO "+fmt(dT.iso,1)+
+   "%；反演 ε = "+fmt(dI.epsilon,3)+"。教學定義：ISO 權重 = |trace/3|，偏量權重 = max|λ′|，CLVD 佔偏量比例 = 2|ε|。";
+  var names=["T 軸","N 軸","P 軸"];
+  $("axisNote").textContent="反演主軸（方位角/傾伏角）："+names.map(function(n,i){
+   var a=axisAzPlunge(dI.vectors[i]);return n+" "+fmt(a.az,0)+"°/"+fmt(a.plunge,0)+"°";}).join("、")+"。";
+ }
+ drawBeachball("bbTrue",state.mTrue);drawBeachball("bbInv",state.mInv);
+ drawWaves();
+}
+function ctxOf(id){var c=$(id);if(!c||!c.getContext)return null;try{return c.getContext("2d");}catch(e){return null;}}
+function drawBeachball(id,m){var c=$(id),g=ctxOf(id);if(!g)return;
+ var cx=c.width/2,cy=c.height/2,R=Math.min(cx,cy)-18;
+ g.clearRect(0,0,c.width,c.height);
+ if(!m){g.fillStyle="#b3a6d9";g.fillText("尚無結果",cx-24,cy);return;}
+ /* lower-hemisphere equal-area-ish projection: direction (az, takeoff from +z).
+    Pixel -> unit vector: r in [0,1] maps takeoff 0..90deg via r=sin(tk/ ? ) use r=sin(tk)/? 
+    Simple: sin(tk)=r, azimuth from pixel angle (N up, E right). */
+ var img=null;try{img=g.createImageData(c.width,c.height);}catch(e){img=null;}
+ if(img){var d=img.data;
+  for(var py=0;py<c.height;py++)for(var px=0;px<c.width;px++){
+   var dx=(px-cx)/R,dy=(cy-py)/R,r2=dx*dx+dy*dy,o=(py*c.width+px)*4;
+   if(r2>1){d[o+3]=0;continue;}
+   var r=Math.sqrt(r2),tk=Math.asin(Math.min(1,r));
+   var gamma=[Math.sin(tk)*(r>1e-9?dy/r:1),Math.sin(tk)*(r>1e-9?dx/r:0),Math.cos(tk)];
+   var comp=quadForm(m,gamma)>=0;
+   d[o]=comp?70:238;d[o+1]=comp?40:230;d[o+2]=comp?140:255;d[o+3]=255;}
+  g.putImageData(img,0,0);}
+ g.strokeStyle="#c792ff";g.lineWidth=2;g.beginPath();g.arc(cx,cy,R,0,2*Math.PI);g.stroke();
+ g.fillStyle="#f0eaff";g.font="bold 15px system-ui";g.fillText("N",cx-5,cy-R-4);
+ var dec=decompose(m),labels=["T","N","P"],cols=["#ffd166","#ffffff","#ff6b81"];
+ dec.vectors.forEach(function(v,i){var vv=v.slice();if(vv[2]<0)vv=vv.map(function(x){return -x;});
+  var horiz=Math.sqrt(vv[0]*vv[0]+vv[1]*vv[1]),tk=Math.atan2(horiz,vv[2]);
+  var r=Math.sin(tk),px=cx+(horiz>1e-9?vv[1]/horiz*r*R:0),py=cy-(horiz>1e-9?vv[0]/horiz*r*R:0);
+  g.fillStyle=cols[i];g.beginPath();g.arc(px,py,9,0,2*Math.PI);g.fill();
+  g.fillStyle="#170f2b";g.font="bold 11px system-ui";g.fillText(labels[i],px-4,py+4);});
+}
+function drawWaves(){var c=$("waves"),g=ctxOf("waves");if(!g||!state.data)return;
+ g.clearRect(0,0,c.width,c.height);
+ var n=state.stations.length,rowH=c.height/Math.max(1,n);
+ var peak=Math.max.apply(null,state.data.map(Math.abs))||1;
+ for(var s=0;s<n;s++){var y0=rowH*(s+0.5);
+  g.strokeStyle="#372a5e";g.beginPath();g.moveTo(46,y0);g.lineTo(c.width-8,y0);g.stroke();
+  g.fillStyle="#b3a6d9";g.font="12px system-ui";g.fillText("S"+(s+1),10,y0+4);
+  [["#8d7fc0",state.data],["#ffd166",state.result?state.result.pred:null]].forEach(function(pair){
+   if(!pair[1])return;g.strokeStyle=pair[0];g.lineWidth=pair[0]==="#ffd166"?2:1.4;g.beginPath();
+   var started=false;
+   state.meta.forEach(function(mt,idx){if(mt.station!==s||mt.comp!==0)return;
+    var x=46+(mt.t/(NT*DT))*(c.width-60),y=y0-pair[1][idx]/peak*(rowH*0.42);
+    started?g.lineTo(x,y):g.moveTo(x,y);started=true;});
+   g.stroke();g.lineWidth=1;});}
+}
+document.querySelectorAll("[data-preset]").forEach(function(btn){
+ btn.addEventListener("click",function(){state.mTrue=PRESETS[btn.getAttribute("data-preset")]();regen(false);});});
+$("nst").addEventListener("input",function(){regen(false);});
+$("noise").addEventListener("input",function(){regen(false);});
+$("constraint").addEventListener("change",doInvert);
+$("regen").addEventListener("click",function(){regen(true);});
+$("invertBtn").addEventListener("click",doInvert);
+regen(false);
+
+window.__app={mtMatrix:mtMatrix,quadForm:quadForm,decompose:decompose,dcFromSlipNormal:dcFromSlipNormal,
+ PRESETS:PRESETS,makeStations:makeStations,stationGamma:stationGamma,radiationCoeffs:radiationCoeffs,
+ designMatrix:designMatrix,forward:forward,invertMT:invertMT,synthesize:synthesize,
+ scalarMoment:scalarMoment,jacobiEigen:jacobiEigen,ricker:ricker,state:state};
+</script>
+</body>
+</html>
